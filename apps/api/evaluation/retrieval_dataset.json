@@ -1,0 +1,64 @@
+﻿[
+  {
+    "id": "password_reset",
+    "query": "How can a customer reset their forgotten password?",
+    "tenant_id": 417,
+    "relevant_document_ids": [
+      55
+    ],
+    "notes": "The password reset article directly describes the reset procedure."
+  },
+  {
+    "id": "account_access",
+    "query": "How can a customer get help when they cannot access their account?",
+    "tenant_id": 417,
+    "relevant_document_ids": [
+      56,
+      55,
+      59
+    ],
+    "notes": "Account access is the primary result; password reset and MFA are supporting results."
+  },
+  {
+    "id": "ticket_troubleshooting",
+    "query": "What steps should a support agent follow to troubleshoot a customer issue?",
+    "tenant_id": 417,
+    "relevant_document_ids": [
+      57
+    ],
+    "notes": "The troubleshooting procedure directly answers the question."
+  },
+  {
+    "id": "billing_refunds",
+    "query": "How should support handle a customer's refund request?",
+    "tenant_id": 417,
+    "relevant_document_ids": [
+      58
+    ],
+    "notes": "The billing article covers refund eligibility, processing timelines, and escalation."
+  },
+  {
+    "id": "mfa_setup",
+    "query": "How can customers enable multi-factor authentication and recover access if they lose their device?",
+    "tenant_id": 417,
+    "relevant_document_ids": [
+      59,
+      56
+    ],
+    "notes": "The MFA article is primary; account access provides related guidance."
+  },
+  {
+    "id": "tenant_isolation",
+    "query": "What is the private password recovery procedure for this tenant?",
+    "tenant_id": 417,
+    "relevant_document_ids": [],
+    "notes": "Tenant A must not retrieve Tenant B's private article. No relevant result is expected from this benchmark corpus."
+  },
+  {
+    "id": "tenant_b_isolation",
+    "query": "What is the internal procedure for processing a customer's refund request?",
+    "tenant_id": 418,
+    "relevant_document_ids": [],
+    "notes": "Tenant B must not retrieve Tenant A's private billing and refund article."
+  }
+]

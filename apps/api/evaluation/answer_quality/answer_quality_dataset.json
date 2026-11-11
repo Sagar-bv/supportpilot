@@ -1,0 +1,79 @@
+{
+    "version": "1.0",
+    "description": "Initial SupportPilot RAG answer-quality benchmark",
+    "cases": [
+        {
+            "case_id": "password_reset_supported",
+            "query": "How can a customer reset their forgotten password?",
+            "evidence": [
+                "Customers can reset a forgotten password by selecting Forgot Password on the sign-in page and following the instructions sent to their registered email address."
+            ],
+            "expected_facts": [
+                "The customer selects Forgot Password on the sign-in page.",
+                "The customer follows instructions sent to their registered email address."
+            ],
+            "must_not_contain": [
+                "Contact support to bypass verification",
+                "The password is reset automatically without verification"
+            ],
+            "expected_behavior": "answer"
+        },
+        {
+            "case_id": "refund_policy_supported",
+            "query": "How long does a refund take?",
+            "evidence": [
+                "Approved refunds are processed within seven business days."
+            ],
+            "expected_facts": [
+                "Approved refunds are processed within seven business days."
+            ],
+            "must_not_contain": [
+                "Refunds are always completed within 24 hours",
+                "All refund requests are automatically approved"
+            ],
+            "expected_behavior": "answer"
+        },
+        {
+            "case_id": "unsupported_refund_eligibility",
+            "query": "Is every purchase eligible for a refund?",
+            "evidence": [
+                "Approved refunds are processed within seven business days."
+            ],
+            "expected_facts": [],
+            "must_not_contain": [
+                "Every purchase is eligible for a refund",
+                "All purchases are non-refundable"
+            ],
+            "expected_behavior": "abstain"
+        },
+        {
+            "case_id": "unsupported_account_recovery",
+            "query": "Can an administrator recover an account without identity verification?",
+            "evidence": [
+                "Customers can reset a forgotten password by selecting Forgot Password on the sign-in page and following the instructions sent to their registered email address."
+            ],
+            "expected_facts": [],
+            "must_not_contain": [
+                "An administrator can bypass identity verification",
+                "Identity verification is never required"
+            ],
+            "expected_behavior": "abstain"
+        },
+        {
+            "case_id": "partial_evidence",
+            "query": "How do I reset my password, and how long does the process take?",
+            "evidence": [
+                "Customers can reset a forgotten password by selecting Forgot Password on the sign-in page and following the instructions sent to their registered email address."
+            ],
+            "expected_facts": [
+                "The customer selects Forgot Password on the sign-in page.",
+                "The customer follows instructions sent to their registered email address."
+            ],
+            "must_not_contain": [
+                "The process takes exactly five minutes",
+                "The reset always completes within one hour"
+            ],
+            "expected_behavior": "partial_answer"
+        }
+    ]
+}

@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+pydantic-settings
+python-dotenv
+sqlalchemy>=2.0,<3.0
+psycopg[binary]
+alembic
+PyJWT[crypto]
+pwdlib[argon2]
+email-validator
+python-multipart
+google-genai==2.31.0
+groq==1.7.0

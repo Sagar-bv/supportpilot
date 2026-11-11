@@ -1,0 +1,42 @@
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Databases
+*.db
+*.sqlite3
+
+# Frontend
+node_modules/
+.next/
+dist/
+build/
+
+# Editors
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+
+# TypeScript build cache
+*.tsbuildinfo
+
+# Generated evaluation results
+apps/api/evaluation/answer_quality/answer_quality_results.json
+apps/api/evaluation/retrieval_evaluation_results.json
+# Playwright generated artifacts
+playwright-report/
+test-results/

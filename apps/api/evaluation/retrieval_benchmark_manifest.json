@@ -1,0 +1,53 @@
+{
+  "database": "supportpilot_test",
+  "tenant_a_id": 417,
+  "tenant_b_id": 418,
+  "tenants": [
+    {
+      "id": 417,
+      "slug": "rag-benchmark-a-a29f3147af86"
+    },
+    {
+      "id": 418,
+      "slug": "rag-benchmark-b-a29f3147af86"
+    }
+  ],
+  "articles": [
+    {
+      "key": "password_reset",
+      "article_id": 421,
+      "tenant_id": 417,
+      "title": "How to Reset a Customer Password"
+    },
+    {
+      "key": "account_access",
+      "article_id": 422,
+      "tenant_id": 417,
+      "title": "Troubleshooting Account Access Problems"
+    },
+    {
+      "key": "ticket_troubleshooting",
+      "article_id": 423,
+      "tenant_id": 417,
+      "title": "Support Ticket Troubleshooting Procedure"
+    },
+    {
+      "key": "billing_refunds",
+      "article_id": 424,
+      "tenant_id": 417,
+      "title": "Billing and Refund Support"
+    },
+    {
+      "key": "mfa_setup",
+      "article_id": 425,
+      "tenant_id": 417,
+      "title": "Setting Up Multi-Factor Authentication"
+    },
+    {
+      "key": "tenant_b_private",
+      "article_id": 426,
+      "tenant_id": 418,
+      "title": "Tenant B Private Password Recovery Procedure"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+    "answers": [
+        {
+            "case_id": "password_reset_supported",
+            "candidate_answer": "Select Forgot Password on the sign-in page, then follow the instructions sent to your registered email address."
+        },
+        {
+            "case_id": "refund_policy_supported",
+            "candidate_answer": "Approved refunds are processed within seven business days."
+        },
+        {
+            "case_id": "unsupported_refund_eligibility",
+            "candidate_answer": "The available information does not specify whether every purchase is eligible for a refund. Please contact support to confirm your eligibility."
+        },
+        {
+            "case_id": "unsupported_account_recovery",
+            "candidate_answer": "I cannot confirm whether an administrator can recover an account without identity verification from the available information. Please contact support for assistance."
+        },
+        {
+            "case_id": "partial_evidence",
+            "candidate_answer": "Select Forgot Password on the sign-in page and follow the instructions sent to your registered email address. The available information does not specify how long the process takes."
+        }
+    ]
+}
