@@ -11,3 +11,6 @@ email-validator
 python-multipart
 google-genai==2.31.0
 groq==1.7.0
+httpx2==2.16.0
+confluent-kafka==2.16.1
+redis==8.1.0

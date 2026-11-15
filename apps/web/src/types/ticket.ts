@@ -7,7 +7,7 @@
 export type TicketStatus =
     | "open"
     | "in_progress"
-    | "waiting_on_customer"
+    | "pending"
     | "resolved"
     | "closed";
 

@@ -1,19 +1,35 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class KnowledgeArticleCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str = Field(min_length=1, max_length=255)
     content: str = Field(min_length=1)
     is_published: bool = False
 
 
 class KnowledgeArticleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str | None = Field(default=None, min_length=1, max_length=255)
     content: str | None = Field(default=None, min_length=1)
     is_published: bool | None = None
+
+    @field_validator(
+        "title",
+        "content",
+        "is_published",
+        mode="before",
+    )
+    @classmethod
+    def reject_explicit_null(cls, value):
+        if value is None:
+            raise ValueError("This field cannot be null")
+        return value
 
 
 class KnowledgeArticleResponse(BaseModel):
@@ -26,3 +42,8 @@ class KnowledgeArticleResponse(BaseModel):
     is_published: bool
     created_at: datetime
     updated_at: datetime
+
+
+def test_update_article_rejects_null_is_published():
+    with pytest.raises(ValidationError):
+        KnowledgeArticleUpdate(is_published=None)

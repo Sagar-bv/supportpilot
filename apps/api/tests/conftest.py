@@ -12,6 +12,7 @@ from app.core.security import create_access_token, hash_password
 from app.db.dependencies import get_db
 from app.main import app
 from app.models import Customer, KnowledgeArticle, Tenant, Ticket, User
+from app.models import AgentExecution, WorkflowExecution
 
 
 @pytest.fixture(scope="session")
@@ -31,6 +32,24 @@ def test_database_url():
         )
 
     return url
+
+
+@pytest.fixture
+def db_session(test_context, test_database_url):
+    engine = create_engine(test_database_url, pool_pre_ping=True)
+    TestSession = sessionmaker(
+        bind=engine,
+        autoflush=False,
+        autocommit=False,
+    )
+
+    session = TestSession()
+
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
 
 
 @pytest.fixture
@@ -81,7 +100,15 @@ def test_context(test_database_url):
         password_hash=password_hash_value,
         is_active=True,
     )
-    db.add_all([agent_a, agent_b, admin_b])
+    viewer_b = User(
+        tenant_id=tenant_b.id,
+        full_name="Test Viewer B",
+        email=f"viewer-b-{suffix}@example.test",
+        role="viewer",
+        password_hash=password_hash_value,
+        is_active=True,
+    )
+    db.add_all([agent_a, agent_b, admin_b, viewer_b])
     db.flush()
 
     customer_a = Customer(
@@ -137,6 +164,8 @@ def test_context(test_database_url):
         "agent_a": agent_a.id,
         "agent_b": agent_b.id,
         "admin_b": admin_b.id,
+        "customer_a": customer_a.id,
+        "customer_b": customer_b.id,
         "ticket_a": ticket_a.id,
         "ticket_b": ticket_b.id,
         "article_a": article_a.id,
@@ -149,6 +178,9 @@ def test_context(test_database_url):
         ),
         "token_admin_b": create_access_token(
             str(admin_b.id), tenant_b.id, "admin"
+        ),
+        "token_viewer_b": create_access_token(
+            str(viewer_b.id), tenant_b.id, "viewer"
         ),
     }
 
@@ -171,6 +203,17 @@ def test_context(test_database_url):
 
         cleanup = TestSession()
         try:
+            # Delete workflows first.
+            # Agent executions are deleted through ON DELETE CASCADE.
+            cleanup.execute(
+                WorkflowExecution.__table__.delete().where(
+                    WorkflowExecution.tenant_id.in_(
+                        [context["tenant_a"], context["tenant_b"]]
+                    )
+                )
+            )
+
+            # Delete tickets before customers.
             cleanup.execute(
                 Ticket.__table__.delete().where(
                     Ticket.id.in_(
@@ -178,6 +221,7 @@ def test_context(test_database_url):
                     )
                 )
             )
+
             cleanup.execute(
                 KnowledgeArticle.__table__.delete().where(
                     KnowledgeArticle.id.in_(
@@ -185,6 +229,8 @@ def test_context(test_database_url):
                     )
                 )
             )
+
+            # Customers are now safe to delete.
             cleanup.execute(
                 Customer.__table__.delete().where(
                     Customer.tenant_id.in_(
@@ -192,6 +238,7 @@ def test_context(test_database_url):
                     )
                 )
             )
+
             cleanup.execute(
                 User.__table__.delete().where(
                     User.tenant_id.in_(
@@ -199,6 +246,7 @@ def test_context(test_database_url):
                     )
                 )
             )
+
             cleanup.execute(
                 Tenant.__table__.delete().where(
                     Tenant.id.in_(
@@ -206,10 +254,13 @@ def test_context(test_database_url):
                     )
                 )
             )
+
             cleanup.commit()
+
         except Exception:
             cleanup.rollback()
             raise
+
         finally:
             cleanup.close()
             engine.dispose()

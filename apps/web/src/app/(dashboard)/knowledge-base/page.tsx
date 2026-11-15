@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { DocumentUpload } from "@/components/knowledge-base/document-upload";
+import { apiClient } from "@/lib/api-client";
 
 interface KnowledgeArticle {
     id: number;
@@ -35,11 +36,6 @@ interface KnowledgeArticle {
     updated_at: string;
 }
 
-const API_URL =
-    process.env.NEXT_PUBLIC_API_BASE_URL ||
-    "http://localhost:8000/api/v1";
-
-const TENANT_ID = 1;
 
 function formatDate(value: string) {
     return new Date(value).toLocaleString();
@@ -65,18 +61,11 @@ export default function KnowledgeBasePage() {
             setLoading(true);
             setError("");
 
-            const response = await fetch(
-                `${API_URL}/knowledge-base?tenant_id=${TENANT_ID}`,
+            const data = await apiClient<KnowledgeArticle[]>(
+                "/api/v1/knowledge-base",
                 { cache: "no-store" }
             );
 
-            if (!response.ok) {
-                throw new Error(
-                    `Unable to load articles (${response.status}).`
-                );
-            }
-
-            const data: KnowledgeArticle[] = await response.json();
             setArticles(data);
         } catch (err) {
             setError(
@@ -105,6 +94,7 @@ export default function KnowledgeBasePage() {
         );
     }, [articles, search]);
 
+
     async function createArticle(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
 
@@ -118,28 +108,14 @@ export default function KnowledgeBasePage() {
             setError("");
             setSuccess("");
 
-            const response = await fetch(`${API_URL}/knowledge-base`, {
+            await apiClient<KnowledgeArticle>("/api/v1/knowledge-base", {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                },
                 body: JSON.stringify({
-                    tenant_id: TENANT_ID,
                     title: title.trim(),
                     content: content.trim(),
                     is_published: publishOnCreate,
                 }),
             });
-
-            const result = await response.json().catch(() => null);
-
-            if (!response.ok) {
-                throw new Error(
-                    typeof result?.detail === "string"
-                        ? result.detail
-                        : `Unable to create article (${response.status}).`
-                );
-            }
 
             setTitle("");
             setContent("");
@@ -159,36 +135,23 @@ export default function KnowledgeBasePage() {
         }
     }
 
+
+
     async function togglePublished(article: KnowledgeArticle) {
         try {
             setUpdatingId(article.id);
             setError("");
             setSuccess("");
 
-            const response = await fetch(
-                `${API_URL}/knowledge-base/${article.id}?tenant_id=${TENANT_ID}`,
+            const updatedArticle = await apiClient<KnowledgeArticle>(
+                `/api/v1/knowledge-base/${article.id}`,
                 {
                     method: "PATCH",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
                     body: JSON.stringify({
                         is_published: !article.is_published,
                     }),
                 }
             );
-
-            const result = await response.json().catch(() => null);
-
-            if (!response.ok) {
-                throw new Error(
-                    typeof result?.detail === "string"
-                        ? result.detail
-                        : `Unable to update article (${response.status}).`
-                );
-            }
-
-            const updatedArticle: KnowledgeArticle = result;
 
             setArticles((previous) =>
                 previous.map((item) =>
@@ -211,6 +174,7 @@ export default function KnowledgeBasePage() {
             setUpdatingId(null);
         }
     }
+
 
     const handleUploadComplete = (_file: File) => {
         setSuccess(
@@ -499,8 +463,8 @@ export default function KnowledgeBasePage() {
                                                 >
                                                     <CheckCircle2
                                                         className={`h-3 w-3 ${article.is_published
-                                                                ? "text-emerald-600"
-                                                                : "text-muted-foreground"
+                                                            ? "text-emerald-600"
+                                                            : "text-muted-foreground"
                                                             }`}
                                                     />
                                                     {article.is_published

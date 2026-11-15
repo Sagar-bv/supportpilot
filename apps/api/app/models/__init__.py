@@ -12,6 +12,10 @@ from app.models.rag import (
     RagIngestionJob,
 )
 from app.models.ticket_resolution import TicketResolution
+from app.models.workflow_execution import WorkflowExecution
+from app.models.agent_execution import AgentExecution
+from app.models.outbox_event import OutboxEvent
+from app.models.kafka_processed_event import KafkaProcessedEvent
 
 __all__ = [
     "Tenant",
@@ -26,4 +30,8 @@ __all__ = [
     "RagChunk",
     "RagIngestionJob",
     "TicketResolution",
+    "WorkflowExecution",
+    "AgentExecution",
+    "OutboxEvent",
+    "KafkaProcessedEvent",
 ]

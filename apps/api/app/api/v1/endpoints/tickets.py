@@ -1,3 +1,4 @@
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -15,6 +16,25 @@ from app.schemas.ticket_message import (
 )
 
 router = APIRouter(prefix="/tickets", tags=["Tickets"])
+
+READ_TICKET_ROLES = frozenset({"admin", "agent", "viewer"})
+MUTATE_TICKET_ROLES = frozenset({"admin", "agent"})
+
+
+def require_ticket_reader(user: User) -> None:
+    if user.role not in READ_TICKET_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access tickets",
+        )
+
+
+def require_ticket_mutator(user: User) -> None:
+    if user.role not in MUTATE_TICKET_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to modify tickets",
+        )
 
 
 def get_ticket_for_tenant(
@@ -43,6 +63,8 @@ def list_tickets(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    require_ticket_reader(current_user)
+
     statement = (
         select(Ticket)
         .where(Ticket.tenant_id == current_user.tenant_id)
@@ -61,6 +83,8 @@ def create_ticket(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    require_ticket_mutator(current_user)
+
     tenant_id = current_user.tenant_id
 
     customer = db.scalar(
@@ -97,6 +121,8 @@ def get_ticket(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    require_ticket_reader(current_user)
+
     return get_ticket_for_tenant(
         ticket_id,
         current_user.tenant_id,
@@ -111,6 +137,8 @@ def update_ticket(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    require_ticket_mutator(current_user)
+
     tenant_id = current_user.tenant_id
     ticket = get_ticket_for_tenant(ticket_id, tenant_id, db)
 
@@ -167,6 +195,8 @@ def list_ticket_messages(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    require_ticket_reader(current_user)
+
     get_ticket_for_tenant(
         ticket_id,
         current_user.tenant_id,
@@ -196,6 +226,8 @@ def create_ticket_message(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    require_ticket_mutator(current_user)
+
     tenant_id = current_user.tenant_id
 
     ticket = get_ticket_for_tenant(

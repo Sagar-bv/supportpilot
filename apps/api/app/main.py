@@ -12,6 +12,8 @@ from app.api.v1.endpoints.knowledge_articles import (
 )
 from app.api.v1.endpoints.auth import router as auth_router
 from app.api.v1.endpoints.rag import router as rag_router
+from app.api.v1.endpoints.customers import router as customers_router
+from app.api.v1.endpoints.workflows import router as workflows_router
 
 APP_NAME = os.getenv("APP_NAME", "SupportPilot API")
 APP_ENV = os.getenv("APP_ENV", "development")
@@ -54,6 +56,8 @@ app.include_router(knowledge_articles_router, prefix=API_V1_PREFIX)
 app.include_router(users_router, prefix=API_V1_PREFIX)
 app.include_router(auth_router, prefix=API_V1_PREFIX)
 app.include_router(rag_router, prefix=API_V1_PREFIX)
+app.include_router(customers_router, prefix=API_V1_PREFIX)
+app.include_router(workflows_router, prefix=API_V1_PREFIX)
 
 
 @app.get("/", tags=["System"])

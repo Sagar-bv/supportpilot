@@ -1,3 +1,4 @@
+
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Bot, ArrowRight, ShieldCheck, Zap, Sparkles } from "lucide-react";
@@ -13,12 +14,12 @@ export default function LandingPage() {
                     <span className="font-bold tracking-tight text-lg">SupportPilot</span>
                 </div>
                 <div className="flex items-center gap-4">
-                    <Link href="/auth/login">
+                    <Link href="/login">
                         <Button variant="ghost" size="sm">
                             Sign In
                         </Button>
                     </Link>
-                    <Link href="/auth/register">
+                    <Link href="/register">
                         <Button size="sm">Get Started</Button>
                     </Link>
                 </div>
@@ -39,12 +40,12 @@ export default function LandingPage() {
                 </p>
 
                 <div className="flex items-center gap-4">
-                    <Link href="/dashboard">
+                    <Link href="/overview">
                         <Button size="lg" className="gap-2">
                             Open Dashboard <ArrowRight className="h-4 w-4" />
                         </Button>
                     </Link>
-                    <Link href="/auth/login">
+                    <Link href="/login">
                         <Button size="lg" variant="outline">
                             Agent Portal
                         </Button>

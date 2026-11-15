@@ -1,8 +1,17 @@
+
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { Send, Bot, User, FileText, AlertCircle, Loader2 } from "lucide-react";
-import { Message, StreamEventPayload } from "../../types/conversation";
+import {
+    Send,
+    Bot,
+    User,
+    FileText,
+    Loader2,
+    Headset,
+} from "lucide-react";
+
+import { Message, SenderType } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
@@ -11,24 +20,32 @@ import { Badge } from "../ui/badge";
 export interface ChatWindowProps {
     conversationId: string;
     initialMessages?: Message[];
-    onSendMessage?: (content: string) => void;
+    onSendMessage?: (content: string) => void | Promise<void>;
     isStreaming?: boolean;
     streamedMessages?: Message[];
+    currentSenderType?: SenderType;
+    currentSenderName?: string;
 }
 
-/**
- * ChatWindow component for live customer support and AI agent interactions.
- * Displays message history, source citations, and real-time streaming tokens.
- */
 export function ChatWindow({
     conversationId,
     initialMessages = [],
     onSendMessage,
     isStreaming = false,
+    currentSenderType = "customer",
+    currentSenderName,
 }: ChatWindowProps) {
     const [messages, setMessages] = useState<Message[]>(initialMessages);
     const [inputContent, setInputContent] = useState("");
+    const [isSending, setIsSending] = useState(false);
+    const [sendError, setSendError] = useState("");
+
     const messagesEndRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        setMessages(initialMessages);
+        setSendError("");
+    }, [conversationId, initialMessages]);
 
     const scrollToBottom = () => {
         messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -38,104 +55,174 @@ export function ChatWindow({
         scrollToBottom();
     }, [messages, isStreaming]);
 
-    const handleSend = (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!inputContent.trim()) return;
+    const handleSend = async (event: React.FormEvent) => {
+        event.preventDefault();
 
-        const userMessage: Message = {
-            id: `msg_${Date.now()}`,
+        const content = inputContent.trim();
+
+        if (!content || isSending || isStreaming) return;
+
+        const optimisticMessage: Message = {
+            id: `local_${Date.now()}`,
             conversationId,
-            senderType: "customer",
-            content: inputContent,
+            senderType: currentSenderType,
+            senderName: currentSenderName,
+            content,
             createdAt: new Date().toISOString(),
-            status: "sent",
+            status: "sending",
         };
 
-        setMessages((prev) => [...prev, userMessage]);
-        onSendMessage?.(inputContent);
+        setMessages((previous) => [...previous, optimisticMessage]);
         setInputContent("");
+        setIsSending(true);
+        setSendError("");
+
+        try {
+            await onSendMessage?.(content);
+
+            setMessages((previous) =>
+                previous.map((message) =>
+                    message.id === optimisticMessage.id
+                        ? { ...message, status: "sent" }
+                        : message
+                )
+            );
+        } catch (error) {
+            setMessages((previous) =>
+                previous.map((message) =>
+                    message.id === optimisticMessage.id
+                        ? { ...message, status: "failed" }
+                        : message
+                )
+            );
+
+            setSendError(
+                error instanceof Error
+                    ? error.message
+                    : "Unable to send the message."
+            );
+
+            setInputContent(content);
+        } finally {
+            setIsSending(false);
+        }
     };
 
     return (
-        <Card className="flex flex-col h-[650px] w-full max-w-4xl mx-auto shadow-md">
+        <Card className="mx-auto flex h-[650px] w-full max-w-4xl flex-col shadow-md">
             <CardHeader className="border-b bg-muted/40 py-4">
                 <div className="flex items-center justify-between">
-                    <CardTitle className="text-base font-semibold flex items-center gap-2">
-                        <Bot className="h-5 w-5 text-primary" />
-                        SupportPilot Live Session
+                    <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                        {currentSenderType === "agent" ? (
+                            <Headset className="h-5 w-5 text-primary" />
+                        ) : (
+                            <Bot className="h-5 w-5 text-primary" />
+                        )}
+                        {currentSenderType === "agent"
+                            ? "Customer Conversation"
+                            : "SupportPilot Live Session"}
                     </CardTitle>
+
                     <Badge variant="outline" className="text-xs">
                         ID: {conversationId}
                     </Badge>
                 </div>
             </CardHeader>
 
-            <CardContent className="flex-1 overflow-y-auto p-4 space-y-4">
+            <CardContent className="flex-1 space-y-4 overflow-y-auto p-4">
                 {messages.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-full text-muted-foreground space-y-2">
+                    <div className="flex h-full flex-col items-center justify-center space-y-2 text-muted-foreground">
                         <Bot className="h-10 w-10 text-muted-foreground/60" />
-                        <p className="text-sm">No messages yet. Start the conversation below!</p>
+                        <p className="text-sm">
+                            No messages yet. Start the conversation below!
+                        </p>
                     </div>
                 ) : (
-                    messages.map((msg) => (
-                        <div
-                            key={msg.id}
-                            className={`flex items-start gap-3 ${msg.senderType === "customer" ? "flex-row-reverse" : "flex-row"
-                                }`}
-                        >
-                            <div
-                                className={`flex h-8 w-8 shrink-0 select-none items-center justify-center rounded-full text-white ${msg.senderType === "customer"
-                                        ? "bg-primary"
-                                        : msg.senderType === "ai"
-                                            ? "bg-emerald-600"
-                                            : "bg-blue-600"
-                                    }`}
-                            >
-                                {msg.senderType === "customer" ? (
-                                    <User className="h-4 w-4" />
-                                ) : (
-                                    <Bot className="h-4 w-4" />
-                                )}
-                            </div>
+                    messages.map((message) => {
+                        const isCurrentSender =
+                            message.senderType === currentSenderType;
 
+                        return (
                             <div
-                                className={`max-w-[75%] rounded-lg p-3 text-sm shadow-sm ${msg.senderType === "customer"
-                                        ? "bg-primary text-primary-foreground"
-                                        : "bg-muted text-foreground border"
+                                key={message.id}
+                                className={`flex items-start gap-3 ${isCurrentSender
+                                        ? "flex-row-reverse"
+                                        : "flex-row"
                                     }`}
                             >
-                                <div className="font-xs opacity-75 mb-1 text-[10px] uppercase tracking-wider">
-                                    {msg.senderName || msg.senderType}
+                                <div
+                                    className={`flex h-8 w-8 shrink-0 select-none items-center justify-center rounded-full text-white ${message.senderType === "customer"
+                                            ? "bg-primary"
+                                            : message.senderType === "ai"
+                                                ? "bg-emerald-600"
+                                                : "bg-blue-600"
+                                        }`}
+                                >
+                                    {message.senderType === "customer" ? (
+                                        <User className="h-4 w-4" />
+                                    ) : (
+                                        <Bot className="h-4 w-4" />
+                                    )}
                                 </div>
-                                <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
 
-                                {msg.citations && msg.citations.length > 0 && (
-                                    <div className="mt-3 pt-2 border-t border-border/60 space-y-1.5">
-                                        <div className="text-[11px] font-semibold flex items-center gap-1 opacity-80">
-                                            <FileText className="h-3 w-3" /> Sources / Citations:
-                                        </div>
-                                        {msg.citations.map((cite) => (
-                                            <div
-                                                key={cite.id}
-                                                className="text-xs bg-background/80 text-foreground rounded p-1.5 border shadow-2xs"
-                                            >
-                                                <div className="font-medium text-[11px] text-primary">
-                                                    {cite.title}
-                                                </div>
-                                                <div className="text-[10px] text-muted-foreground truncate">
-                                                    {cite.snippet}
-                                                </div>
-                                            </div>
-                                        ))}
+                                <div
+                                    className={`max-w-[75%] rounded-lg border p-3 text-sm shadow-sm ${isCurrentSender
+                                            ? "border-primary bg-primary text-primary-foreground"
+                                            : "bg-muted text-foreground"
+                                        }`}
+                                >
+                                    <div className="mb-1 text-[10px] uppercase tracking-wider opacity-75">
+                                        {message.senderName ??
+                                            message.senderType}
                                     </div>
-                                )}
+
+                                    <div className="whitespace-pre-wrap leading-relaxed">
+                                        {message.content}
+                                    </div>
+
+                                    {message.status === "sending" && (
+                                        <p className="mt-2 text-[10px] opacity-70">
+                                            Sending...
+                                        </p>
+                                    )}
+
+                                    {message.status === "failed" && (
+                                        <p className="mt-2 text-[10px] text-destructive">
+                                            Message failed to send.
+                                        </p>
+                                    )}
+
+                                    {message.citations &&
+                                        message.citations.length > 0 && (
+                                            <div className="mt-3 space-y-1.5 border-t border-border/60 pt-2">
+                                                <div className="flex items-center gap-1 text-[11px] font-semibold opacity-80">
+                                                    <FileText className="h-3 w-3" />
+                                                    Sources / Citations:
+                                                </div>
+
+                                                {message.citations.map((citation) => (
+                                                    <div
+                                                        key={citation.id}
+                                                        className="rounded border bg-background/80 p-1.5 text-xs text-foreground"
+                                                    >
+                                                        <div className="text-[11px] font-medium text-primary">
+                                                            {citation.title}
+                                                        </div>
+                                                        <div className="truncate text-[10px] text-muted-foreground">
+                                                            {citation.snippet}
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                </div>
                             </div>
-                        </div>
-                    ))
+                        );
+                    })
                 )}
 
                 {isStreaming && (
-                    <div className="flex items-center gap-2 text-muted-foreground text-xs py-2">
+                    <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
                         <Loader2 className="h-4 w-4 animate-spin text-primary" />
                         <span>AI is typing response...</span>
                     </div>
@@ -144,17 +231,41 @@ export function ChatWindow({
                 <div ref={messagesEndRef} />
             </CardContent>
 
-            <div className="p-4 border-t bg-background">
+            <div className="border-t bg-background p-4">
+                {sendError && (
+                    <p className="mb-2 text-xs text-destructive">
+                        {sendError}
+                    </p>
+                )}
+
                 <form onSubmit={handleSend} className="flex items-center gap-2">
                     <Input
                         value={inputContent}
-                        onChange={(e) => setInputContent(e.target.value)}
-                        placeholder="Type your message to SupportPilot AI..."
+                        onChange={(event) =>
+                            setInputContent(event.target.value)
+                        }
+                        placeholder={
+                            currentSenderType === "agent"
+                                ? "Reply to customer..."
+                                : "Type your message to SupportPilot AI..."
+                        }
                         className="flex-1"
-                        disabled={isStreaming}
+                        disabled={isStreaming || isSending}
                     />
-                    <Button type="submit" disabled={isStreaming || !inputContent.trim()}>
-                        <Send className="h-4 w-4" />
+
+                    <Button
+                        type="submit"
+                        disabled={
+                            isStreaming ||
+                            isSending ||
+                            !inputContent.trim()
+                        }
+                    >
+                        {isSending ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                            <Send className="h-4 w-4" />
+                        )}
                     </Button>
                 </form>
             </div>

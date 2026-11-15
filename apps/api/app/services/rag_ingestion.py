@@ -4,7 +4,7 @@ import re
 from functools import lru_cache
 
 from sentence_transformers import SentenceTransformer
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.models.knowledge_article import KnowledgeArticle
@@ -22,6 +22,35 @@ logger = logging.getLogger(__name__)
 # all-MiniLM-L6-v2 supports a maximum sequence length of 256 tokens.
 CHUNK_TOKENS = 220
 CHUNK_OVERLAP = 40
+# Dedicated PostgreSQL advisory-lock namespace for RAG ingestion.
+RAG_INGESTION_LOCK_NAMESPACE = 73142
+
+
+def _validate_tenant_id(tenant_id: int) -> None:
+    """Validate a PostgreSQL-compatible positive tenant ID."""
+    if (
+        isinstance(tenant_id, bool)
+        or not isinstance(tenant_id, int)
+        or tenant_id <= 0
+        or tenant_id > 2_147_483_647
+    ):
+        raise ValueError("tenant_id must be a positive integer")
+
+
+def _lock_tenant_ingestion(db: Session, tenant_id: int) -> None:
+    """
+    Serialize ingestion runs for the same tenant.
+
+    PostgreSQL releases this transaction-level advisory lock automatically
+    when the transaction commits or rolls back.
+    """
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(:namespace, :tenant_id)"),
+        {
+            "namespace": RAG_INGESTION_LOCK_NAMESPACE,
+            "tenant_id": tenant_id,
+        },
+    )
 
 
 @lru_cache(maxsize=1)
@@ -53,36 +82,114 @@ def split_into_chunks(text: str, tokenizer) -> list[str]:
     if not text:
         return []
 
-    # Keep Markdown headings with their following section.
     sections = re.split(r"(?m)(?=^#{1,6}\s+)", text)
+
     chunks: list[str] = []
     current_parts: list[str] = []
-    current_tokens = 0
+
+    def flush_current() -> None:
+        if current_parts:
+            chunk = "\n\n".join(current_parts).strip()
+            if chunk:
+                chunks.append(chunk)
+            current_parts.clear()
 
     def add_windowed_text(section: str) -> None:
-        token_ids = tokenizer.encode(
+        heading_match = re.match(
+            r"^(#{1,6}[ \t]+[^\r\n]+)(?:\r?\n|$)",
             section,
+        )
+
+        heading_text = ""
+        body_text = section
+
+        if heading_match:
+            heading_text = heading_match.group(1).strip()
+            body_text = section[heading_match.end():].strip()
+
+        heading_tokens = (
+            tokenizer.encode(
+                heading_text,
+                add_special_tokens=False,
+            )
+            if heading_text
+            else []
+        )
+
+        body_tokens = tokenizer.encode(
+            body_text,
             add_special_tokens=False,
         )
 
-        start = 0
-        while start < len(token_ids):
-            end = min(start + CHUNK_TOKENS, len(token_ids))
-            piece = tokenizer.decode(
-                token_ids[start:end],
+        if heading_tokens:
+            heading_budget = CHUNK_TOKENS - 2
+            heading_tokens = heading_tokens[:heading_budget]
+
+            heading_prefix = tokenizer.decode(
+                heading_tokens,
                 skip_special_tokens=True,
             ).strip()
+
+            body_budget = CHUNK_TOKENS - len(heading_tokens) - 1
+        else:
+            heading_prefix = ""
+            body_budget = CHUNK_TOKENS
+
+        if body_budget <= 0:
+            raise ValueError("Insufficient token budget for chunk content")
+
+        if not body_tokens:
+            if heading_prefix:
+                chunks.append(heading_prefix)
+            return
+
+        overlap = min(CHUNK_OVERLAP, body_budget - 1)
+
+        start = 0
+
+        while start < len(body_tokens):
+            end = min(start + body_budget, len(body_tokens))
+
+            while end > start:
+                body_piece = tokenizer.decode(
+                    body_tokens[start:end],
+                    skip_special_tokens=True,
+                ).strip()
+
+                piece = (
+                    f"{heading_prefix}\n{body_piece}"
+                    if heading_prefix
+                    else body_piece
+                )
+
+                actual_token_count = len(
+                    tokenizer.encode(
+                        piece,
+                        add_special_tokens=False,
+                    )
+                )
+
+                if actual_token_count <= CHUNK_TOKENS:
+                    break
+
+                end -= 1
+
+            if end <= start:
+                raise ValueError(
+                    "Unable to create a chunk within the token limit"
+                )
 
             if piece:
                 chunks.append(piece)
 
-            if end >= len(token_ids):
+            if end >= len(body_tokens):
                 break
 
-            start = end - CHUNK_OVERLAP
+            start = max(start + 1, end - overlap)
 
     for section in sections:
         section = section.strip()
+
         if not section:
             continue
 
@@ -91,27 +198,27 @@ def split_into_chunks(text: str, tokenizer) -> list[str]:
             add_special_tokens=False,
         )
 
-        # An oversized section is chunked independently.
+        # Oversized sections are split independently.
         if len(section_tokens) > CHUNK_TOKENS:
-            if current_parts:
-                chunks.append("\n\n".join(current_parts))
-                current_parts = []
-                current_tokens = 0
-
+            flush_current()
             add_windowed_text(section)
             continue
 
-        # Preserve paragraph boundaries where possible.
-        if current_parts and (current_tokens + len(section_tokens) > CHUNK_TOKENS):
-            chunks.append("\n\n".join(current_parts))
-            current_parts = []
-            current_tokens = 0
+        candidate = "\n\n".join(current_parts + [section])
+
+        candidate_tokens = tokenizer.encode(
+            candidate,
+            add_special_tokens=False,
+        )
+
+        # Flush the current chunk if adding this section exceeds the limit.
+        if current_parts and len(candidate_tokens) > CHUNK_TOKENS:
+            flush_current()
 
         current_parts.append(section)
-        current_tokens += len(section_tokens)
 
-    if current_parts:
-        chunks.append("\n\n".join(current_parts))
+    # Flush the remaining sections.
+    flush_current()
 
     return chunks
 
@@ -145,6 +252,8 @@ def _get_or_create_source(
 def ingest_knowledge_articles(
     db: Session,
     tenant_id: int,
+    *,
+    commit_transaction: bool = True,
 ) -> dict:
     """
     Synchronize published knowledge articles into versioned RAG documents.
@@ -152,36 +261,72 @@ def ingest_knowledge_articles(
     Unchanged documents are skipped. Changed content creates a new version.
     Each article is processed in a savepoint so one failed article does not
     discard successful ingestion work for other articles.
+
+    By default, this function commits its transaction. Set
+    commit_transaction=False when the caller needs to include ingestion
+    changes in a larger transaction.
     """
-    if tenant_id <= 0:
-        raise ValueError("tenant_id must be positive")
+    _validate_tenant_id(tenant_id)
 
-    source = _get_or_create_source(db, tenant_id)
+    try:
+        # Acquire the lock before source lookup or creation.
+        _lock_tenant_ingestion(db, tenant_id)
 
-    articles = list(
-        db.scalars(
-            select(KnowledgeArticle).where(KnowledgeArticle.tenant_id == tenant_id)
-        ).all()
-    )
+        source = _get_or_create_source(db, tenant_id)
 
-    model = get_embedding_model()
-    tokenizer = model.tokenizer
+        # Capture IDs only. Each article is re-read under a row lock below.
+        article_ids = list(
+            db.scalars(
+                select(KnowledgeArticle.id).where(
+                    KnowledgeArticle.tenant_id == tenant_id
+                )
+            ).all()
+        )
+
+    except Exception:
+        db.rollback()
+        raise
+
+    try:
+        model = get_embedding_model()
+        tokenizer = model.tokenizer
+    except Exception:
+        db.rollback()
+        raise
 
     stats = {
         "tenant_id": tenant_id,
-        "articles_seen": len(articles),
+        "articles_seen": len(article_ids),
         "documents_created": 0,
         "documents_skipped": 0,
         "articles_unpublished": 0,
+        "articles_deleted": 0,
         "chunks_created": 0,
         "failed": 0,
         "errors": [],
     }
 
     try:
-        for article in articles:
+        for article_id in article_ids:
+            # Re-fetch the latest committed article and prevent concurrent
+            # updates or deletion until this ingestion transaction completes.
+            article = db.scalar(
+                select(KnowledgeArticle)
+                .where(
+                    KnowledgeArticle.id == article_id,
+                    KnowledgeArticle.tenant_id == tenant_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+
+            # The article may have been deleted since its ID was collected.
+            if article is None:
+                continue
+
             current_document = db.scalar(
                 select(RagDocument).where(
+                    RagDocument.tenant_id == tenant_id,
                     RagDocument.source_id == source.id,
                     RagDocument.external_id == str(article.id),
                     RagDocument.is_current.is_(True),
@@ -193,11 +338,23 @@ def ingest_knowledge_articles(
                     current_document.is_current = False
                     current_document.status = "unpublished"
 
-                    # Prevent unpublished content from remaining searchable.
-                    db.query(RagChunk).filter(
-                        RagChunk.document_id == current_document.id
-                    ).delete(synchronize_session=False)
+                # Remove chunks from all versions of this article.
+                article_document_ids = select(RagDocument.id).where(
+                    RagDocument.tenant_id == tenant_id,
+                    RagDocument.source_id == source.id,
+                    RagDocument.external_id == str(article.id),
+                )
 
+                deleted_chunks = (
+                    db.query(RagChunk)
+                    .filter(
+                        RagChunk.tenant_id == tenant_id,
+                        RagChunk.document_id.in_(article_document_ids),
+                    )
+                    .delete(synchronize_session=False)
+                )
+
+                if current_document is not None or deleted_chunks:
                     stats["articles_unpublished"] += 1
 
                 continue
@@ -329,7 +486,76 @@ def ingest_knowledge_articles(
                     article.id,
                 )
 
-        db.commit()
+        # Reconcile documents whose source articles have been deleted.
+        # Query the live article IDs again because an article may have
+        # disappeared after the initial ID collection.
+        live_article_ids = {
+            str(article_id)
+            for article_id in db.scalars(
+                select(KnowledgeArticle.id).where(
+                    KnowledgeArticle.tenant_id == tenant_id
+                )
+            ).all()
+        }
+
+        stale_statement = select(RagDocument).where(
+            RagDocument.tenant_id == tenant_id,
+            RagDocument.source_id == source.id,
+        )
+
+        if live_article_ids:
+            stale_statement = stale_statement.where(
+                RagDocument.external_id.notin_(live_article_ids)
+            )
+
+        stale_documents = db.scalars(
+            stale_statement.with_for_update()
+        ).all()
+
+        if stale_documents:
+            stale_document_ids = [
+                document.id for document in stale_documents
+            ]
+
+            # Find documents that still have searchable chunks.
+            chunked_document_ids = set(
+                db.scalars(
+                    select(RagChunk.document_id)
+                    .where(
+                        RagChunk.tenant_id == tenant_id,
+                        RagChunk.document_id.in_(stale_document_ids),
+                    )
+                    .distinct()
+                ).all()
+            )
+
+            # Count only articles that actually need reconciliation.
+            # This makes repeated ingestion runs idempotent.
+            reconciled_article_ids = {
+                document.external_id
+                for document in stale_documents
+                if (
+                    document.is_current
+                    or document.id in chunked_document_ids
+                )
+            }
+
+            for document in stale_documents:
+                if document.is_current:
+                    document.is_current = False
+                    document.status = "deleted"
+
+                # Remove chunks from current and historical versions.
+                db.query(RagChunk).filter(
+                    RagChunk.tenant_id == tenant_id,
+                    RagChunk.document_id == document.id,
+                ).delete(synchronize_session=False)
+
+            stats["articles_deleted"] = len(reconciled_article_ids)
+
+        if commit_transaction:
+            db.commit()
+
         return stats
 
     except Exception:

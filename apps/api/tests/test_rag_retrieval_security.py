@@ -115,7 +115,6 @@ def retrieval_context(test_database_url, data):
         )
 
         # These changes target only the synthetic source/document records.
-        unpublished[1].is_active = False
 
         db.commit()
 

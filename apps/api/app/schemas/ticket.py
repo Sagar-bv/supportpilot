@@ -15,7 +15,6 @@ TicketPriority = Literal["low", "medium", "high", "urgent"]
 
 
 class TicketCreate(BaseModel):
-    tenant_id: int = Field(gt=0)
     customer_id: int = Field(gt=0)
     subject: str = Field(min_length=1, max_length=255)
     description: str = Field(min_length=1)

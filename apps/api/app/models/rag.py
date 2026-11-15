@@ -82,6 +82,13 @@ class RagDocument(Base):
             "source_id",
             "external_id",
         ),
+        Index(
+            "uq_rag_document_one_current",
+            "source_id",
+            "external_id",
+            unique=True,
+            postgresql_where=text("is_current IS TRUE"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

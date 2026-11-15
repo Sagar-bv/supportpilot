@@ -40,3 +40,6 @@ apps/api/evaluation/retrieval_evaluation_results.json
 # Playwright generated artifacts
 playwright-report/
 test-results/
+
+# Generated migration preview
+apps/api/outbox_migration_preview.sql

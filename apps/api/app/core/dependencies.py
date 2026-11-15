@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-
+from app.models.tenant import Tenant
 from app.core.security import decode_access_token
 from app.db.dependencies import get_db
 from app.models.user import User
@@ -49,10 +49,13 @@ def get_current_user(
         raise unauthorized from None
 
     user = db.scalar(
-        select(User).where(
+        select(User)
+        .join(Tenant, User.tenant_id == Tenant.id)
+        .where(
             User.id == user_id,
             User.tenant_id == token_tenant_id,
             User.is_active.is_(True),
+            Tenant.is_active.is_(True),
         )
     )
 

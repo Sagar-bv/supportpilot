@@ -1,3 +1,4 @@
+
 from collections import defaultdict
 
 from sentence_transformers import SentenceTransformer
@@ -15,6 +16,18 @@ from app.models.rag import (
 from app.services.rag_ingestion import get_embedding_model
 
 RRF_K = 60
+MAX_TENANT_ID = 2_147_483_647
+
+
+def _validate_tenant_id(tenant_id: int) -> None:
+    """Validate tenant ID before using it in database queries."""
+    if isinstance(tenant_id, bool) or not isinstance(tenant_id, int):
+        raise ValueError("tenant_id must be an integer")
+
+    if not 1 <= tenant_id <= MAX_TENANT_ID:
+        raise ValueError(
+            "tenant_id must be a positive 32-bit integer"
+        )
 
 
 def _base_filters(tenant_id: int):
@@ -86,14 +99,25 @@ def hybrid_search(
     Retrieve published knowledge articles using dense vector search
     and PostgreSQL full-text search, then combine rankings using RRF.
     """
+    if not isinstance(query, str):
+        raise ValueError("query must be a string")
+
     query = query.strip()
 
     if not query:
         raise ValueError("query cannot be empty")
-    if tenant_id <= 0:
-        raise ValueError("tenant_id must be positive")
+
+    _validate_tenant_id(tenant_id)
+
+    if isinstance(top_k, bool) or not isinstance(top_k, int):
+        raise ValueError("top_k must be an integer")
+
     if not 1 <= top_k <= 20:
         raise ValueError("top_k must be between 1 and 20")
+
+    if isinstance(candidate_k, bool) or not isinstance(candidate_k, int):
+        raise ValueError("candidate_k must be an integer")
+
     if not top_k <= candidate_k <= 100:
         raise ValueError("candidate_k must be between top_k and 100")
 

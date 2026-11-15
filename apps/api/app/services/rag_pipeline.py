@@ -1,7 +1,8 @@
+
 from typing import Any
 
 from sqlalchemy.orm import Session
-
+from app.services.rag_retrieval import _validate_tenant_id
 from app.services.rag_retrieval import hybrid_search
 from app.services.rag_reranker import rerank_results
 
@@ -19,11 +20,19 @@ def search_with_reranking(
     Returns the strongest reranked results while preserving citations
     and the original RRF scores.
     """
+    if isinstance(top_k, bool) or not isinstance(top_k, int):
+        raise ValueError("top_k must be an integer")
+
     if not 1 <= top_k <= 20:
         raise ValueError("top_k must be between 1 and 20")
 
+    if isinstance(candidate_k, bool) or not isinstance(candidate_k, int):
+        raise ValueError("candidate_k must be an integer")
+
     if not top_k <= candidate_k <= 20:
-        raise ValueError("candidate_k must be between top_k and 20")
+        raise ValueError(
+            "candidate_k must be between top_k and 20"
+        )
 
     retrieval_result = hybrid_search(
         db=db,

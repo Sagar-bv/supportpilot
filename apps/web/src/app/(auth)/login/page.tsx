@@ -1,3 +1,4 @@
+
 "use client";
 
 import React, { useState } from "react";
@@ -5,24 +6,42 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
+import {
+    Card,
+    CardContent,
+    CardHeader,
+    CardTitle,
+    CardDescription,
+    CardFooter,
+} from "@/components/ui/card";
 import { Bot, Lock, Mail, ArrowRight, Loader2 } from "lucide-react";
+import { authService } from "@/lib/auth";
 
 export default function LoginPage() {
     const router = useRouter();
+
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [isLoading, setIsLoading] = useState(false);
+    const [errorMessage, setErrorMessage] = useState("");
 
-    const handleLogin = async (e: React.FormEvent) => {
+    const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
+        setErrorMessage("");
         setIsLoading(true);
 
-        // Simulate authentication delay
-        setTimeout(() => {
+        try {
+            await authService.login({ email, password });
+            router.push("/overview");
+        } catch (error) {
+            setErrorMessage(
+                error instanceof Error
+                    ? error.message
+                    : "Unable to sign in. Please try again."
+            );
+        } finally {
             setIsLoading(false);
-            router.push("/dashboard");
-        }, 1000);
+        }
     };
 
     return (
@@ -39,6 +58,7 @@ export default function LoginPage() {
                         Sign in to your SupportPilot workspace account
                     </CardDescription>
                 </CardHeader>
+
                 <CardContent>
                     <form onSubmit={handleLogin} className="space-y-4">
                         <div className="space-y-2">
@@ -53,6 +73,7 @@ export default function LoginPage() {
                                     value={email}
                                     onChange={(e) => setEmail(e.target.value)}
                                     className="pl-9"
+                                    autoComplete="email"
                                     required
                                 />
                             </div>
@@ -70,23 +91,36 @@ export default function LoginPage() {
                                     Forgot password?
                                 </Link>
                             </div>
+
                             <div className="relative">
                                 <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                                 <Input
                                     type="password"
-                                    placeholder="••••••••"
+                                    placeholder="Enter your password"
                                     value={password}
                                     onChange={(e) => setPassword(e.target.value)}
                                     className="pl-9"
+                                    autoComplete="current-password"
                                     required
                                 />
                             </div>
                         </div>
 
-                        <Button type="submit" className="w-full gap-2" disabled={isLoading}>
+                        {errorMessage && (
+                            <p className="text-sm text-destructive" role="alert">
+                                {errorMessage}
+                            </p>
+                        )}
+
+                        <Button
+                            type="submit"
+                            className="w-full gap-2"
+                            disabled={isLoading}
+                        >
                             {isLoading ? (
                                 <>
-                                    <Loader2 className="h-4 w-4 animate-spin" /> Signing in...
+                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                    Signing in...
                                 </>
                             ) : (
                                 <>
@@ -96,10 +130,14 @@ export default function LoginPage() {
                         </Button>
                     </form>
                 </CardContent>
+
                 <CardFooter className="flex justify-center border-t py-4">
                     <div className="text-xs text-muted-foreground">
                         Don&apos;t have an account?{" "}
-                        <Link href="/auth/register" className="text-primary font-medium hover:underline">
+                        <Link
+                            href="/register"
+                            className="text-primary font-medium hover:underline"
+                        >
                             Register organization
                         </Link>
                     </div>

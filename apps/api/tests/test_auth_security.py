@@ -219,3 +219,46 @@ def test_inactive_user_is_rejected(auth_test_context):
     )
 
     assert response.status_code == 401
+
+
+def test_inactive_tenant_is_rejected(auth_test_context):
+    client, data = auth_test_context
+
+    from dotenv import load_dotenv
+    import os
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.engine import make_url
+
+    load_dotenv(".env", override=False)
+    database_url = os.environ["TEST_DATABASE_URL"]
+    assert make_url(database_url).database == "supportpilot_test"
+
+    engine = create_engine(database_url, pool_pre_ping=True)
+    TestSession = sessionmaker(bind=engine)
+
+    session = TestSession()
+    try:
+        tenant = session.scalar(
+            select(Tenant).where(Tenant.id == data["tenant_id"])
+        )
+        assert tenant is not None
+
+        tenant.is_active = False
+        session.commit()
+    finally:
+        session.close()
+        engine.dispose()
+
+    token = create_access_token(
+        subject=str(data["user_id"]),
+        tenant_id=data["tenant_id"],
+        role="agent",
+    )
+
+    response = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 401
