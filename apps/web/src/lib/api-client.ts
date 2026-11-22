@@ -1,4 +1,3 @@
-
 import { env } from "./env";
 import type { ApiErrorResponse } from "../types/api";
 import { clearAuthSession, getAuthToken } from "./session";

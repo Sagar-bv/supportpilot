@@ -81,6 +81,9 @@ def test_rag_agent_generates_grounded_answer(
     assert result.output["result_count"] == 1
     assert result.citations[0]["chunk_id"] == 12
     assert "Use the password reset link." in captured["prompt"]
+    assert '"citation"' not in captured["prompt"]
+    assert '"document_id"' not in captured["prompt"]
+    assert '"chunk_id"' not in captured["prompt"]
     assert registry.call["context"].tenant_id == 20
     assert registry.call["agent_name"] == "rag_agent"
 

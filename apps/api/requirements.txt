@@ -16,3 +16,5 @@ confluent-kafka==2.16.1
 redis==8.1.0
 presidio-analyzer==2.2.366
 spacy==3.8.18
+pgvector==0.5.1
+sentence-transformers==3.4.1

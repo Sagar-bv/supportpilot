@@ -2,6 +2,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
+
 import {
     Send,
     Bot,
@@ -11,16 +12,37 @@ import {
     Headset,
 } from "lucide-react";
 
-import { Message, SenderType } from "../../types/conversation";
+import {
+    Message,
+    SenderType,
+    Citation,
+} from "../../types/conversation";
+
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
+
+import {
+    Card,
+    CardContent,
+    CardHeader,
+    CardTitle,
+} from "../ui/card";
+
 import { Badge } from "../ui/badge";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+export interface ChatReply {
+    content: string;
+    citations?: Citation[];
+}
 
 export interface ChatWindowProps {
     conversationId: string;
     initialMessages?: Message[];
-    onSendMessage?: (content: string) => void | Promise<void>;
+    onSendMessage?: (
+        content: string
+    ) => Promise<ChatReply | void> | ChatReply | void;
     isStreaming?: boolean;
     streamedMessages?: Message[];
     currentSenderType?: SenderType;
@@ -35,7 +57,9 @@ export function ChatWindow({
     currentSenderType = "customer",
     currentSenderName,
 }: ChatWindowProps) {
-    const [messages, setMessages] = useState<Message[]>(initialMessages);
+    const [messages, setMessages] =
+        useState<Message[]>(initialMessages);
+
     const [inputContent, setInputContent] = useState("");
     const [isSending, setIsSending] = useState(false);
     const [sendError, setSendError] = useState("");
@@ -48,19 +72,25 @@ export function ChatWindow({
     }, [conversationId, initialMessages]);
 
     const scrollToBottom = () => {
-        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+        messagesEndRef.current?.scrollIntoView({
+            behavior: "smooth",
+        });
     };
 
     useEffect(() => {
         scrollToBottom();
-    }, [messages, isStreaming]);
+    }, [messages, isStreaming, isSending]);
 
-    const handleSend = async (event: React.FormEvent) => {
+    const handleSend = async (
+        event: React.FormEvent
+    ) => {
         event.preventDefault();
 
         const content = inputContent.trim();
 
-        if (!content || isSending || isStreaming) return;
+        if (!content || isSending || isStreaming) {
+            return;
+        }
 
         const optimisticMessage: Message = {
             id: `local_${Date.now()}`,
@@ -72,26 +102,60 @@ export function ChatWindow({
             status: "sending",
         };
 
-        setMessages((previous) => [...previous, optimisticMessage]);
+        setMessages((previous) => [
+            ...previous,
+            optimisticMessage,
+        ]);
+
         setInputContent("");
         setIsSending(true);
         setSendError("");
 
         try {
-            await onSendMessage?.(content);
+            if (!onSendMessage) {
+                throw new Error(
+                    "Chat service is not configured."
+                );
+            }
+
+            const reply = await onSendMessage(content);
 
             setMessages((previous) =>
                 previous.map((message) =>
                     message.id === optimisticMessage.id
-                        ? { ...message, status: "sent" }
+                        ? {
+                            ...message,
+                            status: "sent",
+                        }
                         : message
                 )
             );
+
+            if (reply && reply.content?.trim()) {
+                const aiMessage: Message = {
+                    id: `ai_${Date.now()}`,
+                    conversationId,
+                    senderType: "ai",
+                    senderName: "SupportPilot Agent",
+                    content: reply.content.trim(),
+                    createdAt: new Date().toISOString(),
+                    citations: reply.citations ?? [],
+                    status: "delivered",
+                };
+
+                setMessages((previous) => [
+                    ...previous,
+                    aiMessage,
+                ]);
+            }
         } catch (error) {
             setMessages((previous) =>
                 previous.map((message) =>
                     message.id === optimisticMessage.id
-                        ? { ...message, status: "failed" }
+                        ? {
+                            ...message,
+                            status: "failed",
+                        }
                         : message
                 )
             );
@@ -118,6 +182,7 @@ export function ChatWindow({
                         ) : (
                             <Bot className="h-5 w-5 text-primary" />
                         )}
+
                         {currentSenderType === "agent"
                             ? "Customer Conversation"
                             : "SupportPilot Live Session"}
@@ -133,6 +198,7 @@ export function ChatWindow({
                 {messages.length === 0 ? (
                     <div className="flex h-full flex-col items-center justify-center space-y-2 text-muted-foreground">
                         <Bot className="h-10 w-10 text-muted-foreground/60" />
+
                         <p className="text-sm">
                             No messages yet. Start the conversation below!
                         </p>
@@ -146,16 +212,16 @@ export function ChatWindow({
                             <div
                                 key={message.id}
                                 className={`flex items-start gap-3 ${isCurrentSender
-                                        ? "flex-row-reverse"
-                                        : "flex-row"
+                                    ? "flex-row-reverse"
+                                    : "flex-row"
                                     }`}
                             >
                                 <div
                                     className={`flex h-8 w-8 shrink-0 select-none items-center justify-center rounded-full text-white ${message.senderType === "customer"
-                                            ? "bg-primary"
-                                            : message.senderType === "ai"
-                                                ? "bg-emerald-600"
-                                                : "bg-blue-600"
+                                        ? "bg-primary"
+                                        : message.senderType === "ai"
+                                            ? "bg-emerald-600"
+                                            : "bg-blue-600"
                                         }`}
                                 >
                                     {message.senderType === "customer" ? (
@@ -167,8 +233,8 @@ export function ChatWindow({
 
                                 <div
                                     className={`max-w-[75%] rounded-lg border p-3 text-sm shadow-sm ${isCurrentSender
-                                            ? "border-primary bg-primary text-primary-foreground"
-                                            : "bg-muted text-foreground"
+                                        ? "border-primary bg-primary text-primary-foreground"
+                                        : "bg-muted text-foreground"
                                         }`}
                                 >
                                     <div className="mb-1 text-[10px] uppercase tracking-wider opacity-75">
@@ -176,8 +242,42 @@ export function ChatWindow({
                                             message.senderType}
                                     </div>
 
-                                    <div className="whitespace-pre-wrap leading-relaxed">
-                                        {message.content}
+                                    <div className="text-sm leading-relaxed">
+                                        <ReactMarkdown
+                                            remarkPlugins={[remarkGfm]}
+                                            components={{
+                                                p: ({ children }) => (
+                                                    <p className="mb-2 last:mb-0">{children}</p>
+                                                ),
+                                                strong: ({ children }) => (
+                                                    <strong className="font-semibold">{children}</strong>
+                                                ),
+                                                h1: ({ children }) => (
+                                                    <h1 className="mb-2 text-lg font-bold">{children}</h1>
+                                                ),
+                                                h2: ({ children }) => (
+                                                    <h2 className="mb-2 text-base font-bold">{children}</h2>
+                                                ),
+                                                h3: ({ children }) => (
+                                                    <h3 className="mb-2 text-sm font-bold">{children}</h3>
+                                                ),
+                                                ol: ({ children }) => (
+                                                    <ol className="my-2 list-decimal space-y-1 pl-5">
+                                                        {children}
+                                                    </ol>
+                                                ),
+                                                ul: ({ children }) => (
+                                                    <ul className="my-2 list-disc space-y-1 pl-5">
+                                                        {children}
+                                                    </ul>
+                                                ),
+                                                li: ({ children }) => (
+                                                    <li className="pl-1">{children}</li>
+                                                ),
+                                            }}
+                                        >
+                                            {message.content}
+                                        </ReactMarkdown>
                                     </div>
 
                                     {message.status === "sending" && (
@@ -200,19 +300,29 @@ export function ChatWindow({
                                                     Sources / Citations:
                                                 </div>
 
-                                                {message.citations.map((citation) => (
-                                                    <div
-                                                        key={citation.id}
-                                                        className="rounded border bg-background/80 p-1.5 text-xs text-foreground"
-                                                    >
-                                                        <div className="text-[11px] font-medium text-primary">
-                                                            {citation.title}
+                                                {message.citations.map(
+                                                    (citation) => (
+                                                        <div
+                                                            key={citation.id}
+                                                            className="rounded border bg-background/80 p-1.5 text-xs text-foreground"
+                                                        >
+                                                            <div className="text-[11px] font-medium text-primary">
+                                                                {citation.title}
+                                                            </div>
+
+                                                            <div className="text-[10px] text-muted-foreground">
+                                                                Document ID:{" "}
+                                                                {citation.documentId}
+                                                            </div>
+
+                                                            {citation.snippet && (
+                                                                <div className="mt-1 text-[10px] text-muted-foreground">
+                                                                    {citation.snippet}
+                                                                </div>
+                                                            )}
                                                         </div>
-                                                        <div className="truncate text-[10px] text-muted-foreground">
-                                                            {citation.snippet}
-                                                        </div>
-                                                    </div>
-                                                ))}
+                                                    )
+                                                )}
                                             </div>
                                         )}
                                 </div>
@@ -221,10 +331,13 @@ export function ChatWindow({
                     })
                 )}
 
-                {isStreaming && (
+                {(isStreaming || isSending) && (
                     <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
                         <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                        <span>AI is typing response...</span>
+
+                        <span>
+                            AI is processing your request...
+                        </span>
                     </div>
                 )}
 
@@ -238,7 +351,10 @@ export function ChatWindow({
                     </p>
                 )}
 
-                <form onSubmit={handleSend} className="flex items-center gap-2">
+                <form
+                    onSubmit={handleSend}
+                    className="flex items-center gap-2"
+                >
                     <Input
                         value={inputContent}
                         onChange={(event) =>

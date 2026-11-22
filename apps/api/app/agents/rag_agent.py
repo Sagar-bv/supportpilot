@@ -157,7 +157,6 @@ class RagAgent(BaseAgent):
                 evidence.append({
                     "title": title,
                     "content": content,
-                    "citation": citation,
                 })
 
                 citations.append({

@@ -2,8 +2,8 @@
 import hashlib
 from unittest.mock import Mock, patch
 from uuid import uuid4
-import numpy as np
 
+import numpy as np
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
@@ -115,6 +115,7 @@ def retrieval_context(test_database_url, data):
         )
 
         # These changes target only the synthetic source/document records.
+        unpublished[1].is_active = False
 
         db.commit()
 
