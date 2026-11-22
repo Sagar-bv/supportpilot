@@ -14,7 +14,7 @@ from groq import (
 )
 from google import genai
 from google.genai import errors as gemini_errors
-
+from app.services.pii_protection import sanitize_pii
 
 load_dotenv()
 
@@ -148,6 +148,7 @@ def generate_text(
     Returns:
         text, provider, model, and latency_ms.
     """
+    prompt = sanitize_pii(prompt)
 
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("The generation prompt cannot be empty")

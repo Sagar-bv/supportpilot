@@ -14,3 +14,5 @@ groq==1.7.0
 httpx2==2.16.0
 confluent-kafka==2.16.1
 redis==8.1.0
+presidio-analyzer==2.2.366
+spacy==3.8.18
