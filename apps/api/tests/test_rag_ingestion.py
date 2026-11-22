@@ -290,6 +290,52 @@ def test_embedding_failure_is_recorded_without_creating_document(
     assert document_count == 0
 
 
+def test_heading_only_article_fails_ingestion_without_creating_chunks(
+    db_session,
+    data,
+    fake_embedding_model,
+):
+    article = db_session.get(
+        KnowledgeArticle,
+        data["article_a"],
+    )
+    article.content = "## Security\n### Passwords"
+    db_session.commit()
+
+    result = rag_ingestion.ingest_knowledge_articles(
+        db_session,
+        data["tenant_a"],
+    )
+
+    assert result["failed"] == 1
+    assert result["documents_created"] == 0
+
+    failed_job = db_session.scalar(
+        select(RagIngestionJob).where(
+            RagIngestionJob.tenant_id == data["tenant_a"],
+            RagIngestionJob.status == "failed",
+        )
+    )
+
+    assert failed_job is not None
+
+    document_count = db_session.scalar(
+        select(func.count(RagDocument.id)).where(
+            RagDocument.tenant_id == data["tenant_a"],
+            RagDocument.external_id == str(data["article_a"]),
+        )
+    )
+
+    chunk_count = db_session.scalar(
+        select(func.count(RagChunk.id)).where(
+            RagChunk.tenant_id == data["tenant_a"],
+        )
+    )
+
+    assert document_count == 0
+    assert chunk_count == 0
+
+
 def test_ingestion_does_not_index_another_tenants_articles(
     db_session,
     data,
@@ -755,3 +801,136 @@ def test_oversized_chunks_preserve_heading_context():
             chunk,
             add_special_tokens=False,
         )) <= rag_ingestion.CHUNK_TOKENS
+
+
+def test_document_title_is_not_created_as_standalone_chunk():
+    tokenizer = FakeTokenizer()
+
+    text = """# Account Security Guide
+
+## Password Security
+
+Use a strong and unique password for your account.
+
+## Account Recovery
+
+Contact the support team to recover access to your account."""
+
+    chunks = rag_ingestion.split_into_chunks(text, tokenizer)
+
+    assert len(chunks) >= 1
+
+    for chunk in chunks:
+        assert chunk.strip() != "# Account Security Guide"
+
+
+def test_oversized_heading_preserves_original_markdown_format():
+    tokenizer = FakeTokenizer()
+
+    heading = "## Password Security"
+    body = "password recovery instructions " * 300
+
+    chunks = rag_ingestion.split_into_chunks(
+        f"{heading}\n{body}",
+        tokenizer,
+    )
+
+    assert len(chunks) > 1
+
+    for chunk in chunks:
+        assert heading in chunk
+        assert "# # password security" not in chunk
+        assert len(
+            tokenizer.encode(chunk, add_special_tokens=False)
+        ) <= rag_ingestion.CHUNK_TOKENS
+
+
+def test_force_reindex_creates_new_version_without_content_change(
+    db_session,
+    data,
+    fake_embedding_model,
+):
+    first = rag_ingestion.ingest_knowledge_articles(
+        db_session,
+        data["tenant_a"],
+    )
+
+    original_document = db_session.scalar(
+        select(RagDocument).where(
+            RagDocument.tenant_id == data["tenant_a"],
+            RagDocument.external_id == str(data["article_a"]),
+            RagDocument.is_current.is_(True),
+        )
+    )
+
+    original_chunks = db_session.scalars(
+        select(RagChunk).where(
+            RagChunk.document_id == original_document.id
+        )
+    ).all()
+
+    original_chunk_ids = {chunk.id for chunk in original_chunks}
+
+    result = rag_ingestion.ingest_knowledge_articles(
+        db_session,
+        data["tenant_a"],
+        target_article_ids={data["article_a"]},
+        force_reindex=True,
+    )
+
+    documents = db_session.scalars(
+        select(RagDocument)
+        .where(
+            RagDocument.tenant_id == data["tenant_a"],
+            RagDocument.external_id == str(data["article_a"]),
+        )
+        .order_by(RagDocument.version)
+    ).all()
+
+    new_chunks = db_session.scalars(
+        select(RagChunk).where(
+            RagChunk.document_id == documents[1].id
+        )
+    ).all()
+
+    assert first["documents_created"] == 1
+    assert result["documents_created"] == 1
+    assert result["documents_skipped"] == 0
+
+    assert len(documents) == 2
+    assert documents[0].version == 1
+    assert documents[1].version == 2
+
+    assert documents[0].is_current is False
+    assert documents[0].status == "superseded"
+
+    assert documents[1].is_current is True
+    assert documents[1].status == "indexed"
+
+    assert documents[0].content_hash == documents[1].content_hash
+
+    # Historical chunks remain available.
+    assert original_chunk_ids.issubset(
+        {chunk.id for chunk in db_session.scalars(
+            select(RagChunk).where(
+                RagChunk.document_id == documents[0].id
+            )
+        ).all()}
+    )
+
+    # The new version has freshly generated chunks.
+    assert len(new_chunks) >= 1
+    assert all(chunk.embedding is not None for chunk in new_chunks)
+
+
+def test_force_reindex_requires_explicit_article_ids(
+    db_session,
+    data,
+    fake_embedding_model,
+):
+    with pytest.raises(ValueError, match="explicit target_article_ids"):
+        rag_ingestion.ingest_knowledge_articles(
+            db_session,
+            data["tenant_a"],
+            force_reindex=True,
+        )

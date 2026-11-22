@@ -75,8 +75,11 @@ def content_hash(title: str, content: str) -> str:
 
 def split_into_chunks(text: str, tokenizer) -> list[str]:
     """
-    Split by document structure first, then use token windows
-    for oversized sections. Preserve heading context in each chunk.
+    Split documents by Markdown structure, then use token windows
+    for oversized sections.
+
+    Preserve original Markdown headings, carry the document title
+    into subsequent sections, and enforce the token limit.
     """
     text = text.strip()
     if not text:
@@ -84,14 +87,45 @@ def split_into_chunks(text: str, tokenizer) -> list[str]:
 
     sections = re.split(r"(?m)(?=^#{1,6}\s+)", text)
 
+    sections = [
+        section.strip()
+        for section in sections
+        if section.strip()
+    ]
+
+    if not sections:
+        return []
+
+    document_title = ""
+
+    # Extract a standalone leading H1 as shared document context.
+    first_heading = re.fullmatch(
+        r"(#{1}\s+[^\r\n]+)",
+        sections[0],
+    )
+
+    if first_heading and len(sections) > 1:
+        document_title = first_heading.group(1).strip()
+        sections = sections[1:]
+
     chunks: list[str] = []
     current_parts: list[str] = []
 
+    def build_chunk(parts: list[str]) -> str:
+        content = "\n\n".join(parts).strip()
+
+        if document_title:
+            return f"{document_title}\n\n{content}".strip()
+
+        return content
+
     def flush_current() -> None:
         if current_parts:
-            chunk = "\n\n".join(current_parts).strip()
+            chunk = build_chunk(current_parts)
+
             if chunk:
                 chunks.append(chunk)
+
             current_parts.clear()
 
     def add_windowed_text(section: str) -> None:
@@ -104,16 +138,25 @@ def split_into_chunks(text: str, tokenizer) -> list[str]:
         body_text = section
 
         if heading_match:
+            # Preserve the original Markdown heading.
             heading_text = heading_match.group(1).strip()
             body_text = section[heading_match.end():].strip()
 
-        heading_tokens = (
-            tokenizer.encode(
-                heading_text,
-                add_special_tokens=False,
+        heading_prefix = "\n".join(
+            part
+            for part in (document_title, heading_text)
+            if part
+        )
+
+        prefix_tokens = (
+            len(
+                tokenizer.encode(
+                    heading_prefix,
+                    add_special_tokens=False,
+                )
             )
-            if heading_text
-            else []
+            if heading_prefix
+            else 0
         )
 
         body_tokens = tokenizer.encode(
@@ -121,30 +164,18 @@ def split_into_chunks(text: str, tokenizer) -> list[str]:
             add_special_tokens=False,
         )
 
-        if heading_tokens:
-            heading_budget = CHUNK_TOKENS - 2
-            heading_tokens = heading_tokens[:heading_budget]
-
-            heading_prefix = tokenizer.decode(
-                heading_tokens,
-                skip_special_tokens=True,
-            ).strip()
-
-            body_budget = CHUNK_TOKENS - len(heading_tokens) - 1
-        else:
-            heading_prefix = ""
-            body_budget = CHUNK_TOKENS
-
-        if body_budget <= 0:
-            raise ValueError("Insufficient token budget for chunk content")
-
         if not body_tokens:
-            if heading_prefix:
-                chunks.append(heading_prefix)
+            # Avoid creating heading-only chunks.
             return
 
-        overlap = min(CHUNK_OVERLAP, body_budget - 1)
+        body_budget = CHUNK_TOKENS - prefix_tokens - 1
 
+        if body_budget <= 0:
+            raise ValueError(
+                "Insufficient token budget for heading context"
+            )
+
+        overlap = min(CHUNK_OVERLAP, body_budget - 1)
         start = 0
 
         while start < len(body_tokens):
@@ -188,36 +219,41 @@ def split_into_chunks(text: str, tokenizer) -> list[str]:
             start = max(start + 1, end - overlap)
 
     for section in sections:
-        section = section.strip()
-
-        if not section:
-            continue
-
         section_tokens = tokenizer.encode(
             section,
             add_special_tokens=False,
         )
 
-        # Oversized sections are split independently.
+        # Split oversized sections independently.
         if len(section_tokens) > CHUNK_TOKENS:
             flush_current()
             add_windowed_text(section)
             continue
 
-        candidate = "\n\n".join(current_parts + [section])
+        candidate = build_chunk(current_parts + [section])
 
         candidate_tokens = tokenizer.encode(
             candidate,
             add_special_tokens=False,
         )
 
-        # Flush the current chunk if adding this section exceeds the limit.
         if current_parts and len(candidate_tokens) > CHUNK_TOKENS:
             flush_current()
 
+        # A single section must also fit with its document context.
+        candidate = build_chunk([section])
+
+        if len(
+            tokenizer.encode(
+                candidate,
+                add_special_tokens=False,
+            )
+        ) > CHUNK_TOKENS:
+            add_windowed_text(section)
+            continue
+
         current_parts.append(section)
 
-    # Flush the remaining sections.
     flush_current()
 
     return chunks
@@ -254,6 +290,8 @@ def ingest_knowledge_articles(
     tenant_id: int,
     *,
     commit_transaction: bool = True,
+    target_article_ids: set[int] | None = None,
+    force_reindex: bool = False,
 ) -> dict:
     """
     Synchronize published knowledge articles into versioned RAG documents.
@@ -268,6 +306,27 @@ def ingest_knowledge_articles(
     """
     _validate_tenant_id(tenant_id)
 
+    if force_reindex and not target_article_ids:
+        raise ValueError(
+            "force_reindex requires explicit target_article_ids"
+        )
+
+    if target_article_ids is not None:
+        if (
+            not isinstance(target_article_ids, set)
+            or not target_article_ids
+            or any(
+                isinstance(article_id, bool)
+                or not isinstance(article_id, int)
+                or article_id <= 0
+                for article_id in target_article_ids
+            )
+        ):
+            raise ValueError(
+                "target_article_ids must be a non-empty set "
+                "of positive integers"
+            )
+
     try:
         # Acquire the lock before source lookup or creation.
         _lock_tenant_ingestion(db, tenant_id)
@@ -275,12 +334,17 @@ def ingest_knowledge_articles(
         source = _get_or_create_source(db, tenant_id)
 
         # Capture IDs only. Each article is re-read under a row lock below.
+        article_query = select(KnowledgeArticle.id).where(
+            KnowledgeArticle.tenant_id == tenant_id
+        )
+
+        if target_article_ids is not None:
+            article_query = article_query.where(
+                KnowledgeArticle.id.in_(target_article_ids)
+            )
+
         article_ids = list(
-            db.scalars(
-                select(KnowledgeArticle.id).where(
-                    KnowledgeArticle.tenant_id == tenant_id
-                )
-            ).all()
+            db.scalars(article_query).all()
         )
 
     except Exception:
@@ -362,7 +426,8 @@ def ingest_knowledge_articles(
             digest = content_hash(article.title, article.content)
 
             if (
-                current_document is not None
+                not force_reindex
+                and current_document is not None
                 and current_document.content_hash == digest
                 and current_document.status == "indexed"
             ):
@@ -415,7 +480,17 @@ def ingest_knowledge_articles(
 
                     job.document_id = document.id
 
-                    # Include the title so chunks retain useful context.
+                    # Reject articles without meaningful searchable body content.
+                    content_without_headings = re.sub(
+                        r"(?m)^[ \t]{0,3}#{1,6}(?:[ \t]+.*)?$",
+                        "",
+                        article.content or "",
+                    ).strip()
+
+                    if not content_without_headings:
+                        raise ValueError(
+                            "Article contains no meaningful content")
+
                     full_text = f"# {article.title}\n\n{article.content}"
                     chunk_texts = split_into_chunks(full_text, tokenizer)
 
@@ -486,72 +561,72 @@ def ingest_knowledge_articles(
                     article.id,
                 )
 
-        # Reconcile documents whose source articles have been deleted.
-        # Query the live article IDs again because an article may have
-        # disappeared after the initial ID collection.
-        live_article_ids = {
-            str(article_id)
-            for article_id in db.scalars(
-                select(KnowledgeArticle.id).where(
-                    KnowledgeArticle.tenant_id == tenant_id
-                )
-            ).all()
-        }
-
-        stale_statement = select(RagDocument).where(
-            RagDocument.tenant_id == tenant_id,
-            RagDocument.source_id == source.id,
-        )
-
-        if live_article_ids:
-            stale_statement = stale_statement.where(
-                RagDocument.external_id.notin_(live_article_ids)
-            )
-
-        stale_documents = db.scalars(
-            stale_statement.with_for_update()
-        ).all()
-
-        if stale_documents:
-            stale_document_ids = [
-                document.id for document in stale_documents
-            ]
-
-            # Find documents that still have searchable chunks.
-            chunked_document_ids = set(
-                db.scalars(
-                    select(RagChunk.document_id)
-                    .where(
-                        RagChunk.tenant_id == tenant_id,
-                        RagChunk.document_id.in_(stale_document_ids),
+        if target_article_ids is None:
+            # Reconcile documents whose source articles have been deleted.
+            # Query the live article IDs again because an article may have
+            # disappeared after the initial ID collection.
+            live_article_ids = {
+                str(article_id)
+                for article_id in db.scalars(
+                    select(KnowledgeArticle.id).where(
+                        KnowledgeArticle.tenant_id == tenant_id
                     )
-                    .distinct()
                 ).all()
-            )
-
-            # Count only articles that actually need reconciliation.
-            # This makes repeated ingestion runs idempotent.
-            reconciled_article_ids = {
-                document.external_id
-                for document in stale_documents
-                if (
-                    document.is_current
-                    or document.id in chunked_document_ids
-                )
             }
 
-            for document in stale_documents:
-                if document.is_current:
-                    document.is_current = False
-                    document.status = "deleted"
+            stale_statement = select(RagDocument).where(
+                RagDocument.tenant_id == tenant_id,
+                RagDocument.source_id == source.id,
+            )
 
-                # Remove chunks from current and historical versions.
-                db.query(RagChunk).filter(
-                    RagChunk.tenant_id == tenant_id,
-                    RagChunk.document_id == document.id,
-                ).delete(synchronize_session=False)
+            if live_article_ids:
+                stale_statement = stale_statement.where(
+                    RagDocument.external_id.notin_(live_article_ids)
+                )
 
-            stats["articles_deleted"] = len(reconciled_article_ids)
+            stale_documents = db.scalars(
+                stale_statement.with_for_update()
+            ).all()
+
+            if stale_documents:
+                stale_document_ids = [
+                    document.id for document in stale_documents
+                ]
+
+                # Find documents that still have searchable chunks.
+                chunked_document_ids = set(
+                    db.scalars(
+                        select(RagChunk.document_id)
+                        .where(
+                            RagChunk.tenant_id == tenant_id,
+                            RagChunk.document_id.in_(stale_document_ids),
+                        )
+                        .distinct()
+                    ).all()
+                )
+
+                # Count only articles that actually need reconciliation.
+                reconciled_article_ids = {
+                    document.external_id
+                    for document in stale_documents
+                    if (
+                        document.is_current
+                        or document.id in chunked_document_ids
+                    )
+                }
+
+                for document in stale_documents:
+                    if document.is_current:
+                        document.is_current = False
+                        document.status = "deleted"
+
+                    # Remove chunks from current and historical versions.
+                    db.query(RagChunk).filter(
+                        RagChunk.tenant_id == tenant_id,
+                        RagChunk.document_id == document.id,
+                    ).delete(synchronize_session=False)
+
+                stats["articles_deleted"] = len(reconciled_article_ids)
 
         if commit_transaction:
             db.commit()

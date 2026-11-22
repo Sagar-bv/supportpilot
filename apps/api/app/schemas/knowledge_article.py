@@ -1,7 +1,11 @@
-
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+)
 
 
 class KnowledgeArticleCreate(BaseModel):
@@ -10,6 +14,13 @@ class KnowledgeArticleCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     content: str = Field(min_length=1)
     is_published: bool = False
+
+    @field_validator("title", "content")
+    @classmethod
+    def reject_whitespace_only(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("This field cannot contain only whitespace")
+        return value
 
 
 class KnowledgeArticleUpdate(BaseModel):
@@ -31,6 +42,13 @@ class KnowledgeArticleUpdate(BaseModel):
             raise ValueError("This field cannot be null")
         return value
 
+    @field_validator("title", "content")
+    @classmethod
+    def reject_whitespace_only(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("This field cannot contain only whitespace")
+        return value
+
 
 class KnowledgeArticleResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -42,8 +60,3 @@ class KnowledgeArticleResponse(BaseModel):
     is_published: bool
     created_at: datetime
     updated_at: datetime
-
-
-def test_update_article_rejects_null_is_published():
-    with pytest.raises(ValidationError):
-        KnowledgeArticleUpdate(is_published=None)

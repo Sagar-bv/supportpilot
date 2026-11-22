@@ -66,3 +66,33 @@ def test_update_article_rejects_empty_title():
 def test_update_article_rejects_empty_content():
     with pytest.raises(ValidationError):
         KnowledgeArticleUpdate(content="")
+
+
+@pytest.mark.parametrize("value", [" ", "   ", "\t", "\n"])
+def test_create_article_rejects_whitespace_only_title(value):
+    with pytest.raises(ValidationError):
+        KnowledgeArticleCreate(
+            title=value,
+            content="Valid article content",
+        )
+
+
+@pytest.mark.parametrize("value", [" ", "   ", "\t", "\n"])
+def test_create_article_rejects_whitespace_only_content(value):
+    with pytest.raises(ValidationError):
+        KnowledgeArticleCreate(
+            title="Valid title",
+            content=value,
+        )
+
+
+@pytest.mark.parametrize("field", ["title", "content"])
+@pytest.mark.parametrize("value", [" ", "   ", "\t", "\n"])
+def test_update_article_rejects_whitespace_only_values(field, value):
+    with pytest.raises(ValidationError):
+        KnowledgeArticleUpdate(**{field: value})
+
+
+def test_update_article_rejects_null_is_published():
+    with pytest.raises(ValidationError):
+        KnowledgeArticleUpdate(is_published=None)
